@@ -1,4 +1,4 @@
-package com.previewer.app
+package com.webapp.shell
 
 import android.annotation.SuppressLint
 import android.content.Intent
@@ -31,17 +31,25 @@ class MainActivity : AppCompatActivity() {
 
     private var keepRunningService = false
     private var pauseSoundInBg = false
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> }
 
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        filePathCallback?.onReceiveValue(uris)
+        filePathCallback = null
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
         config = ShellConfig.load(this)
-
         applyTheme()
+        super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
@@ -69,16 +77,31 @@ class MainActivity : AppCompatActivity() {
         val display = ShellConfig.displayJson(config)
         val colors = ShellConfig.colorsJson(config)
 
+        // Orientation
         when (display.optString("orientation", "portrait").lowercase()) {
             "landscape" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             "portrait" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
 
+        // Keep screen on
         if (display.optBoolean("keep_screen_on", false)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
+        // Camera cutout
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val showCutout = display.optBoolean("show_camera_cutout", false)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (showCutout) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
+        }
+
+        // Status bar visibility
         if (!display.optBoolean("show_status_bar", true)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.insetsController?.apply {
@@ -91,10 +114,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // Bar colors
         val barColor = parseColor(colors.optString("status_nav_bar_color", "#000000"))
+        @Suppress("DEPRECATION")
         window.statusBarColor = barColor
+        @Suppress("DEPRECATION")
         window.navigationBarColor = barColor
 
+        // Loading background
         val loadingBg = parseColor(colors.optString("loading_background", "#000000"))
         findViewById<FrameLayout>(R.id.rootLayout).setBackgroundColor(loadingBg)
     }
@@ -119,7 +146,8 @@ class MainActivity : AppCompatActivity() {
         settings.loadWithOverviewMode = true
 
         if (display.optBoolean("desktop_mode", false)) {
-            settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            settings.userAgentString =
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         }
 
         webView.addJavascriptInterface(WebAppInterface(this, webView, config), "AndroidAPI")
@@ -145,10 +173,31 @@ class MainActivity : AppCompatActivity() {
 
             override fun onShowFileChooser(
                 webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>?,
-                fileChooserParams: FileChooserParams?
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
             ): Boolean {
-                return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                return try {
+                    val intent = params?.createIntent()
+                    if (intent != null) {
+                        fileChooserLauncher.launch(intent)
+                        true
+                    } else {
+                        filePathCallback = null
+                        false
+                    }
+                } catch (_: Exception) {
+                    filePathCallback = null
+                    false
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                callback?.invoke(origin, true, false)
             }
         }
 
@@ -235,6 +284,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun parseColor(hex: String): Int {
-        return try { Color.parseColor(hex) } catch (_: Exception) { Color.BLACK }
+        return try {
+            Color.parseColor(hex)
+        } catch (_: Exception) {
+            Color.BLACK
+        }
     }
 }
