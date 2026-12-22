@@ -1,4 +1,4 @@
-package com.previewer.app
+package com.webapp.shell
 
 import android.app.Notification
 import android.app.NotificationChannel
