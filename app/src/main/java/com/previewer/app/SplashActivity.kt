@@ -1,4 +1,4 @@
-package com.previewer.app
+package com.webapp.shell
 
 import android.content.Intent
 import android.graphics.Color
